@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check datasets/<id>/PROVENANCE.json against spec 002. Standard library only, no network."""
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -50,7 +51,7 @@ def check_dataset(folder: Path) -> list[str]:
     if blank(data.get("title")):
         err("'title' is required")
     status = data.get("status")
-    if status not in STATUSES:
+    if not isinstance(status, str) or status not in STATUSES:
         err("'status' must be draft, cleared or blocked")
         return errors
     if status == "blocked" and blank(data.get("reason")):
@@ -83,15 +84,33 @@ def check_dataset(folder: Path) -> list[str]:
     return errors
 
 
+def find_symlinks(base: Path) -> list[str]:
+    """Every symbolic link under datasets/, valid or broken, is rejected (spec 002 R4)."""
+    errors = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        for name in dirnames + filenames:
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                errors.append(f"{path.as_posix()}: symbolic links are not allowed in datasets/ (copy the data and record its provenance)")
+    return errors
+
+
 def main(argv):
     root = Path(argv[1]) if len(argv) > 1 else Path(".")
     base = root / "datasets"
-    folders = sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
-    errors = []
-    # Loose files directly under datasets/ have no PROVENANCE.json and are data without provenance.
-    loose = sorted(p for p in base.iterdir() if p.is_file() and p.name not in ALLOWED_LOOSE) if base.is_dir() else []
-    for f in loose:
-        errors.append(f"{f.as_posix()}: loose file in datasets/; data must live in datasets/<id>/ with a PROVENANCE.json")
+    folders, errors = [], []
+    if base.is_symlink():
+        errors.append(f"{base.as_posix()}: symbolic links are not allowed in datasets/")
+    elif base.is_dir():
+        errors += find_symlinks(base)
+        for entry in sorted(base.iterdir()):
+            if entry.is_symlink():
+                continue  # already reported, and never followed
+            if entry.is_dir():
+                folders.append(entry)
+            elif entry.name not in ALLOWED_LOOSE:
+                # Loose files directly under datasets/ have no PROVENANCE.json and are data without provenance.
+                errors.append(f"{entry.as_posix()}: loose file in datasets/; data must live in datasets/<id>/ with a PROVENANCE.json")
     for folder in folders:
         errors += check_dataset(folder)
     for e in errors:

@@ -22,7 +22,7 @@ Because no dataset exists, no third-party rights decision is needed to define th
   - `id` (equal to the folder name), `title`, `status` (`draft`, `cleared` or `blocked`), `license` (SPDX expression or `LicenseRef-<name>`, for the dataset content), `generated` (`true` when produced by code in this org, with `generator` naming it), and `reason` (required when `status` is `blocked`: what is missing or unclear and who decides; not a placeholder).
   - `sources`, a non-empty list (unless `generated` is `true`) of objects with `name`, `url`, `license`, `license_url`, `checked` (date, `YYYY-MM-DD`), `attribution` (exact required notice, or `"none required"`) and `redistribution_evidence` (non-empty text).
 - **R3** `status` `cleared` requires every field in R2 filled, no placeholder values (`TODO`, `TBD`, `unknown`, `none` as a license), and no source license that is ShareAlike, NonCommercial or no-derivatives (identifiers containing `-SA`, `-NC`, `-ND` or `ODbL`; the check is a conservative filter, see the plan). The data `license` must also not be one of those.
-- **R4** Every folder under `datasets/` must have a `PROVENANCE.json`, and no file may sit loose directly under `datasets/` (only `README.md` and `.gitkeep` are allowed), so no data file can be added without it. Only `cleared` datasets may be packaged or released.
+- **R4** Every folder under `datasets/` must have a `PROVENANCE.json`, and no file may sit loose directly under `datasets/` (only `README.md` and `.gitkeep` are allowed), so no data file can be added without it. Symbolic links, valid or broken, are not allowed anywhere under `datasets/` (they can point outside the reviewed tree or hide data), and `status` must be one of the three strings or the check reports it without crashing. Only `cleared` datasets may be packaged or released.
 - **R5** `README.md` of the repo states where licenses and sources are listed.
 - **R6** The check never assigns, infers or defaults a license.
 
@@ -34,7 +34,7 @@ Because no dataset exists, no third-party rights decision is needed to define th
 ## Acceptance criteria
 - [ ] Maintainer accepts ADR 0001 (or amends it).
 - [ ] `scripts/check_provenance.py` passes on the current tree and runs in CI.
-- [ ] `tests/test_check_provenance.py` (`python3 -m unittest discover tests`) shows the script fails on a dataset folder without `PROVENANCE.json`, a loose file under `datasets/`, a `blocked` dataset without `reason`, a `cleared` dataset with a missing or placeholder field, and a restricted license.
+- [ ] `tests/test_check_provenance.py` (`python3 -m unittest discover tests`) shows the script fails on a dataset folder without `PROVENANCE.json`, a loose file or a symbolic link (valid or broken) under `datasets/`, a non-string `status`, a `blocked` dataset without `reason`, a `cleared` dataset with a missing or placeholder field, and a restricted license.
 - [ ] README links to this spec.
 - [ ] Repo `LICENSE` added after the maintainer decision (tracked in #5).
 

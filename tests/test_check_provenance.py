@@ -31,6 +31,20 @@ class CheckProvenance(unittest.TestCase):
             proc = subprocess.run([sys.executable, str(SCRIPT), tmp], capture_output=True, text=True)
             return proc.returncode, proc.stdout
 
+    def run_with_links(self, files, links):
+        """Like run_check, plus symlinks {relative path: target text}. Returns (exit code, stdout)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, content in files.items():
+                path = Path(tmp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+            for rel, target in links.items():
+                path = Path(tmp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+            proc = subprocess.run([sys.executable, str(SCRIPT), tmp], capture_output=True, text=True)
+            return proc.returncode, proc.stdout
+
     def test_no_datasets_dir_passes(self):
         code, out = self.run_check({})
         self.assertEqual(code, 0)
@@ -83,6 +97,36 @@ class CheckProvenance(unittest.TestCase):
                 self.assertEqual(code, 1)
                 code, _ = self.run_check({"datasets/ds/PROVENANCE.json": cleared(license=lic)})
                 self.assertEqual(code, 1)
+
+    def test_non_string_status_is_a_structured_error(self):
+        for bad in ([], {}, 1, None, ["cleared"]):
+            with self.subTest(status=bad):
+                code, out = self.run_check({"datasets/ds/PROVENANCE.json": {"id": "ds", "title": "t", "status": bad}})
+                self.assertEqual(code, 1)
+                self.assertIn("'status' must be draft, cleared or blocked", out)
+                self.assertNotIn("Traceback", out)
+
+    def test_broken_symlink_in_dataset_fails(self):
+        code, out = self.run_with_links({"datasets/ds/PROVENANCE.json": cleared()}, {"datasets/ds/data.txt": "missing-target"})
+        self.assertEqual(code, 1)
+        self.assertIn("symbolic links are not allowed", out)
+
+    def test_valid_symlink_in_dataset_fails(self):
+        code, out = self.run_with_links(
+            {"datasets/ds/PROVENANCE.json": cleared(), "outside.txt": "x"}, {"datasets/ds/data.txt": "../../outside.txt"})
+        self.assertEqual(code, 1)
+        self.assertIn("symbolic links are not allowed", out)
+
+    def test_symlinks_directly_under_datasets_fail(self):
+        code, out = self.run_with_links({"outside/f.txt": "x"}, {"datasets/loose.txt": "nowhere", "datasets/linked": "../outside"})
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count("symbolic links are not allowed"), 2)
+        self.assertNotIn("Traceback", out)
+
+    def test_symlinked_provenance_file_fails(self):
+        code, out = self.run_with_links({"real.json": cleared()}, {"datasets/ds/PROVENANCE.json": "../../real.json"})
+        self.assertEqual(code, 1)
+        self.assertIn("symbolic links are not allowed", out)
 
     def test_id_must_match_folder(self):
         code, out = self.run_check({"datasets/ds/PROVENANCE.json": cleared(id="other")})
