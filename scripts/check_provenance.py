@@ -41,6 +41,9 @@ def check_dataset(folder: Path) -> list[str]:
         return errors
     if manifest_kind in (None, "symlink"):
         return errors  # access error or link: already reported, and never followed
+    if manifest_kind == "special":
+        errors.append(unsupported(path))  # never opened: reading a FIFO would block
+        return errors
     if manifest_kind == "dir":
         err("PROVENANCE.json must be a regular file")
         return errors
@@ -48,6 +51,10 @@ def check_dataset(folder: Path) -> list[str]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         err(f"cannot read PROVENANCE.json: {exc.strerror or exc}")
+        return errors
+    except RecursionError:
+        # Python 3.12 raises RecursionError for deeply nested JSON; newer versions raise a JSON error.
+        err("invalid JSON: nesting is too deep to parse")
         return errors
     except ValueError as exc:
         err(f"invalid JSON: {exc}")
@@ -95,7 +102,7 @@ def check_dataset(folder: Path) -> list[str]:
 
 
 def kind_of(path: Path, errors: list, missing_ok: bool = False):
-    """'symlink', 'dir', 'file' or None when the path cannot be inspected (the error is appended).
+    """'symlink', 'dir', 'file' (regular), 'special' (FIFO, socket, device) or None when the path cannot be inspected (the error is appended).
 
     One lstat call, never following links, so the result does not depend on how a Python version
     treats PermissionError in Path.is_symlink/is_dir (they raise on 3.12 and may return False on 3.15).
@@ -114,7 +121,13 @@ def kind_of(path: Path, errors: list, missing_ok: bool = False):
         return None
     if stat.S_ISLNK(mode):
         return "symlink"
-    return "dir" if stat.S_ISDIR(mode) else "file"
+    if stat.S_ISDIR(mode):
+        return "dir"
+    return "file" if stat.S_ISREG(mode) else "special"
+
+
+def unsupported(path: Path) -> str:
+    return f"{path.as_posix()}: unsupported file type (FIFO, socket or device); only regular files and directories are allowed in datasets/"
 
 
 def find_symlinks(base: Path, failed=None) -> list[str]:
@@ -130,8 +143,11 @@ def find_symlinks(base: Path, failed=None) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=on_error):
         for name in dirnames + filenames:
             path = Path(dirpath) / name
-            if kind_of(path, errors) == "symlink":
+            kind = kind_of(path, errors)
+            if kind == "symlink":
                 errors.append(f"{path.as_posix()}: symbolic links are not allowed in datasets/ (copy the data and record its provenance)")
+            elif kind == "special":
+                errors.append(unsupported(path))
     return errors
 
 
@@ -160,8 +176,8 @@ def main(argv):
             entries = []
         for entry in entries:
             entry_kind = kind_of(entry, errors)
-            if entry_kind in (None, "symlink"):
-                continue  # access error or link: already reported, and never followed
+            if entry_kind in (None, "symlink", "special"):
+                continue  # access error, link or special file: already reported, and never followed
             if entry_kind == "dir":
                 folders.append(entry)
             elif entry.name not in ALLOWED_LOOSE:

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -196,6 +197,89 @@ class CheckProvenance(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("PROVENANCE.json must be a regular file", out)
         self.assertNotIn("Traceback", err)
+
+    def run_on_path_with_timeout(self, make, timeout=20):
+        """Like run_on_path, but a hang (for example a read of a FIFO) fails the test instead of blocking."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = make(Path(tmp))
+            try:
+                proc = subprocess.run([sys.executable, str(SCRIPT), str(target)], capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.fail("check_provenance.py blocked: it must not open special files")
+            return proc.returncode, proc.stdout, proc.stderr
+
+    def test_deeply_nested_json_is_a_structured_error(self):
+        def make(t):
+            folder = t / "datasets" / "ds"
+            folder.mkdir(parents=True)
+            (folder / "PROVENANCE.json").write_text("[" * 20000 + "]" * 20000)
+            return t
+
+        code, out, err = self.run_on_path_with_timeout(make)
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", out)
+        # Python 3.12 raises RecursionError (reported as invalid JSON); newer versions parse the list and reject it as not an object.
+        self.assertRegex(out, r"PROVENANCE\.json: (invalid JSON|must be a JSON object)")
+        self.assertNotIn("Traceback", err)
+
+    def test_recursion_error_from_the_parser_is_a_structured_error(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "datasets" / "ds"
+            folder.mkdir(parents=True)
+            (folder / "PROVENANCE.json").write_text("{}")
+            out = io.StringIO()
+            with mock.patch.object(module.json, "loads", side_effect=RecursionError("maximum recursion depth exceeded")), \
+                    contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid JSON: nesting is too deep to parse", out.getvalue())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "os.mkfifo is not available on this platform")
+    def test_fifo_as_manifest_fails_without_blocking(self):
+        def make(t):
+            (t / "datasets" / "ds").mkdir(parents=True)
+            os.mkfifo(t / "datasets" / "ds" / "PROVENANCE.json")
+            return t
+
+        code, out, err = self.run_on_path_with_timeout(make)
+        self.assertEqual(code, 1)
+        self.assertIn("unsupported file type", out)
+        self.assertEqual(out.count("PROVENANCE.json: unsupported file type"), 1)
+        self.assertNotIn("Traceback", err)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "os.mkfifo is not available on this platform")
+    def test_fifo_data_file_and_loose_fifo_fail(self):
+        def make(t):
+            (t / "datasets" / "ds").mkdir(parents=True)
+            (t / "datasets" / "ds" / "PROVENANCE.json").write_text(json.dumps(cleared()))
+            os.mkfifo(t / "datasets" / "ds" / "data.txt")
+            os.mkfifo(t / "datasets" / "loose.fifo")
+            return t
+
+        code, out, _ = self.run_on_path_with_timeout(make)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count("unsupported file type"), 2)
+        self.assertNotIn("loose file", out)
+
+    def test_device_or_socket_mode_is_unsupported_not_a_file(self):
+        module = load_module()
+        real_lstat = os.lstat
+        for mode in (stat.S_IFCHR, stat.S_IFBLK, stat.S_IFSOCK, stat.S_IFIFO):
+            with self.subTest(mode=oct(mode)):
+                def fake_lstat(path, *args, **kwargs):
+                    if Path(path).name == "PROVENANCE.json":
+                        return os.stat_result((mode | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                    return real_lstat(path, *args, **kwargs)
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / "datasets" / "ds").mkdir(parents=True)
+                    out = io.StringIO()
+                    with mock.patch.object(module.os, "lstat", fake_lstat), mock.patch.object(Path, "read_text", side_effect=AssertionError("must not read")), \
+                            contextlib.redirect_stdout(out):
+                        code = module.main(["check_provenance.py", tmp])
+                self.assertEqual(code, 1)
+                self.assertIn("unsupported file type", out.getvalue())
 
     def test_id_must_match_folder(self):
         code, out = self.run_check({"datasets/ds/PROVENANCE.json": cleared(id="other")})
