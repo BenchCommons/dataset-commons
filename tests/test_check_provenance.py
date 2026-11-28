@@ -1,10 +1,14 @@
 """Tests for scripts/check_provenance.py (spec 002). Standard library only: python3 -m unittest discover tests"""
+import contextlib
+import importlib.util
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_provenance.py"
 
@@ -12,6 +16,13 @@ SOURCE = {
     "name": "n", "url": "https://example.org/s", "license": "CC0-1.0", "license_url": "https://example.org/l",
     "checked": "2026-11-28", "attribution": "none required", "redistribution_evidence": "terms, clause 2",
 }
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("check_provenance", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def cleared(**over):
@@ -132,6 +143,87 @@ class CheckProvenance(unittest.TestCase):
         code, out = self.run_check({"datasets/ds/PROVENANCE.json": cleared(id="other")})
         self.assertEqual(code, 1)
         self.assertIn("'id' must equal", out)
+
+
+class CheckProvenanceIOErrors(unittest.TestCase):
+    """OS errors are simulated with mocks, so the tests do not depend on chmod or on running as root."""
+
+    def run_main(self, root):
+        module = load_module()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.main(["check_provenance.py", str(root)])
+        return module, code, out.getvalue()
+
+    def test_unreadable_subdirectory_reported_by_walk_fails(self):
+        module = load_module()
+
+        def fake_walk(top, topdown=True, onerror=None, followlinks=False):
+            if onerror:
+                onerror(PermissionError(13, "Permission denied", str(Path(top) / "ds" / "private")))
+            return iter(())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "datasets" / "ds").mkdir(parents=True)
+            (Path(tmp) / "datasets" / "ds" / "PROVENANCE.json").write_text(json.dumps(cleared()))
+            out = io.StringIO()
+            with mock.patch.object(module.os, "walk", fake_walk), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot scan directory", out.getvalue())
+        self.assertIn("Permission denied", out.getvalue())
+
+    def test_walk_passes_an_onerror_callback(self):
+        module = load_module()
+        seen = {}
+
+        def fake_walk(top, topdown=True, onerror=None, followlinks=False):
+            seen["onerror"] = onerror
+            seen["followlinks"] = followlinks
+            return iter(())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "datasets").mkdir()
+            with mock.patch.object(module.os, "walk", fake_walk):
+                self.assertEqual(module.find_symlinks(Path(tmp) / "datasets"), [])
+        self.assertTrue(callable(seen["onerror"]))
+        self.assertIs(seen["followlinks"], False)
+
+    def test_unreadable_provenance_file_is_a_structured_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "datasets" / "ds"
+            folder.mkdir(parents=True)
+            (folder / "PROVENANCE.json").write_text(json.dumps(cleared()))
+            module = load_module()
+            real_read_text = Path.read_text
+
+            def fake_read_text(self, *args, **kwargs):
+                if self.name == "PROVENANCE.json":
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real_read_text(self, *args, **kwargs)
+
+            out = io.StringIO()
+            with mock.patch.object(Path, "read_text", fake_read_text), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read PROVENANCE.json: Permission denied", out.getvalue())
+
+    def test_unlistable_datasets_directory_is_a_structured_error(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "datasets").mkdir()
+            real_iterdir = Path.iterdir
+
+            def fake_iterdir(self):
+                if self.name == "datasets":
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real_iterdir(self)
+
+            out = io.StringIO()
+            with mock.patch.object(Path, "iterdir", fake_iterdir), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot list directory", out.getvalue())
 
 
 if __name__ == "__main__":

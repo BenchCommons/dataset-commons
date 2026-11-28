@@ -39,6 +39,9 @@ def check_dataset(folder: Path) -> list[str]:
         return errors
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        err(f"cannot read PROVENANCE.json: {exc.strerror or exc}")
+        return errors
     except ValueError as exc:
         err(f"invalid JSON: {exc}")
         return errors
@@ -87,7 +90,12 @@ def check_dataset(folder: Path) -> list[str]:
 def find_symlinks(base: Path) -> list[str]:
     """Every symbolic link under datasets/, valid or broken, is rejected (spec 002 R4)."""
     errors = []
-    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+
+    def on_error(exc):
+        # os.walk ignores unreadable directories unless told otherwise; a skipped directory could hide data.
+        errors.append(f"{Path(exc.filename or base).as_posix()}: cannot scan directory: {exc.strerror or exc}")
+
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=on_error):
         for name in dirnames + filenames:
             path = Path(dirpath) / name
             if path.is_symlink():
@@ -103,7 +111,12 @@ def main(argv):
         errors.append(f"{base.as_posix()}: symbolic links are not allowed in datasets/")
     elif base.is_dir():
         errors += find_symlinks(base)
-        for entry in sorted(base.iterdir()):
+        try:
+            entries = sorted(base.iterdir())
+        except OSError as exc:
+            errors.append(f"{base.as_posix()}: cannot list directory: {exc.strerror or exc}")
+            entries = []
+        for entry in entries:
             if entry.is_symlink():
                 continue  # already reported, and never followed
             if entry.is_dir():

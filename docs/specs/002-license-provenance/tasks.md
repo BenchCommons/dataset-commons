@@ -8,6 +8,7 @@ Open items are tracked in [#5](https://github.com/BenchCommons/dataset-commons/i
 - [x] Link the spec from the README.
 - [x] Reject loose files under `datasets/` and require `reason` for `blocked`; add `tests/test_check_provenance.py` (stdlib) and run it in CI.
 - [x] Reject symbolic links under `datasets/` and report a non-string `status` as a structured error.
+- [x] Report unreadable directories and an unreadable `PROVENANCE.json` as structured errors (mock-based tests).
 - [ ] Maintainer accepts or amends ADR 0001.
 - [ ] Maintainer chooses the repo `LICENSE` for code and metadata (.product ADR 0003), then add it.
 - [ ] Spec 001 (#1): for each dataset added, write `PROVENANCE.json` with verified sources, or mark it `blocked` with the reason.

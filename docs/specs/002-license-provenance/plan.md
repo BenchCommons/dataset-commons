@@ -12,7 +12,7 @@ docs/adr/0001-...md             the decision
 ## Check
 `python3 scripts/check_provenance.py [root]` (default `.`):
 1. If `datasets/` is missing, print `0 dataset(s)` and exit 0.
-2. Any symbolic link under `datasets/` (valid or broken, never followed) fails. Any file directly under `datasets/` other than `README.md` and `.gitkeep` fails (R4). For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
+2. Any symbolic link under `datasets/` (valid or broken, never followed) fails. Directories that `os.walk` cannot scan, an unlistable `datasets/` and an unreadable `PROVENANCE.json` fail with a message naming the path. Any file directly under `datasets/` other than `README.md` and `.gitkeep` fails (R4). For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
 3. Required fields by status (R2, R3): `draft` needs `id`, `title`, `status`; `blocked` also needs a non-placeholder `reason`; `cleared` needs all fields.
 4. Placeholder values (`TODO`, `TBD`, `unknown`, `none`, empty) fail on `cleared`. `"none required"` is valid only for `attribution`.
 5. License filter (R3): case-insensitive match of `-SA`, `-NC`, `-ND` or `ODbL` in the data license or any source license fails on `cleared`. The filter is conservative and can miss a restriction that is not in the identifier, so review stays mandatory.
@@ -26,4 +26,4 @@ A `provenance` job in `.github/workflows/ci.yml` runs the script on push to `mai
 ## Verification
 - Docs CI (structure, specs and ADRs, relative links) on the PR.
 - The script on the current tree (expects `0 dataset(s)`).
-- `python3 -m unittest discover tests` (stdlib, temporary directories): missing `PROVENANCE.json`, loose file and symlinks (broken, valid, directory, `PROVENANCE.json`) under `datasets/`, non-string `status`, `blocked` without `reason`, `cleared` with a placeholder, restricted licenses (SA, NC, ND, ODbL), id mismatch, valid `cleared`, `draft` and `blocked` with reason. The tests use synthetic values only and assign no real license.
+- `python3 -m unittest discover tests` (stdlib, temporary directories): missing `PROVENANCE.json`, loose file and symlinks (broken, valid, directory, `PROVENANCE.json`) under `datasets/`, non-string `status`, OS errors (unreadable directory, unlistable `datasets/`, unreadable `PROVENANCE.json`, simulated with mocks), `blocked` without `reason`, `cleared` with a placeholder, restricted licenses (SA, NC, ND, ODbL), id mismatch, valid `cleared`, `draft` and `blocked` with reason. The tests use synthetic values only and assign no real license.
