@@ -208,6 +208,25 @@ class CheckProvenanceIOErrors(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("cannot read PROVENANCE.json: Permission denied", out.getvalue())
 
+    def test_inaccessible_dataset_folder_is_not_reported_as_missing(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "datasets" / "ds").mkdir(parents=True)
+            real_is_file = Path.is_file
+
+            def fake_is_file(self, *args, **kwargs):
+                if self.name == "PROVENANCE.json":
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real_is_file(self, *args, **kwargs)
+
+            out = io.StringIO()
+            with mock.patch.object(Path, "is_file", fake_is_file), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", out.getvalue())
+        self.assertIn("cannot access PROVENANCE.json: Permission denied", out.getvalue())
+        self.assertNotIn("missing PROVENANCE.json", out.getvalue())
+
     def test_unlistable_datasets_directory_is_a_structured_error(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,7 +12,7 @@ docs/adr/0001-...md             the decision
 ## Check
 `python3 scripts/check_provenance.py [root]` (default `.`):
 1. If `datasets/` is missing, print `0 dataset(s)` and exit 0.
-2. Any symbolic link under `datasets/` (valid or broken, never followed) fails. Directories that `os.walk` cannot scan, an unlistable `datasets/` and an unreadable `PROVENANCE.json` fail with a message naming the path. Any file directly under `datasets/` other than `README.md` and `.gitkeep` fails (R4). For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
+2. Any symbolic link under `datasets/` (valid or broken, never followed) fails. Directories that `os.walk` cannot scan, an unlistable `datasets/` and an unreadable or inaccessible `PROVENANCE.json` fail with a message naming the path (an access error is never reported as a missing file). Any file directly under `datasets/` other than `README.md` and `.gitkeep` fails (R4). For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
 3. Required fields by status (R2, R3): `draft` needs `id`, `title`, `status`; `blocked` also needs a non-placeholder `reason`; `cleared` needs all fields.
 4. Placeholder values (`TODO`, `TBD`, `unknown`, `none`, empty) fail on `cleared`. `"none required"` is valid only for `attribution`.
 5. License filter (R3): case-insensitive match of `-SA`, `-NC`, `-ND` or `ODbL` in the data license or any source license fails on `cleared`. The filter is conservative and can miss a restriction that is not in the identifier, so review stays mandatory.

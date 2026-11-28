@@ -34,7 +34,13 @@ def check_dataset(folder: Path) -> list[str]:
 
     if not ID.match(name):
         err("folder name must be kebab-case")
-    if not path.is_file():
+    try:
+        exists = path.is_file()
+    except OSError as exc:
+        # Python 3.12 raises PermissionError here for an inaccessible folder; do not report it as "missing".
+        err(f"cannot access PROVENANCE.json: {exc.strerror or exc}")
+        return errors
+    if not exists:
         errors.append(f"{folder.as_posix()}: missing PROVENANCE.json")
         return errors
     try:
