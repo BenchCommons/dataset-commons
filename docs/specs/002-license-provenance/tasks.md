@@ -10,6 +10,7 @@ Open items are tracked in [#5](https://github.com/BenchCommons/dataset-commons/i
 - [x] Reject symbolic links under `datasets/` and report a non-string `status` as a structured error.
 - [x] Report unreadable directories and an unreadable `PROVENANCE.json` as structured errors (mock-based tests).
 - [x] Report an inaccessible dataset folder (`PermissionError` from `Path.is_file`, seen on Python 3.12) as `cannot access`, not as missing.
+- [x] Classify paths with one `os.lstat` call and report `cannot access` for denied `lstat` on `datasets/`, its entries and files inside datasets (no loose-file or missing misreport); suite run on Python 3.12 and 3.15.
 - [ ] Maintainer accepts or amends ADR 0001.
 - [ ] Maintainer chooses the repo `LICENSE` for code and metadata (.product ADR 0003), then add it.
 - [ ] Spec 001 (#1): for each dataset added, write `PROVENANCE.json` with verified sources, or mark it `blocked` with the reason.

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -93,6 +94,29 @@ def check_dataset(folder: Path) -> list[str]:
     return errors
 
 
+def kind_of(path: Path, errors: list, missing_ok: bool = False):
+    """'symlink', 'dir', 'file' or None when the path cannot be inspected (the error is appended).
+
+    One lstat call, never following links, so the result does not depend on how a Python version
+    treats PermissionError in Path.is_symlink/is_dir (they raise on 3.12 and may return False on 3.15).
+    A missing path returns 'missing' without an error only when missing_ok is set (datasets/ itself); a path
+    that vanishes during the scan is an error.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError as exc:
+        if missing_ok:
+            return "missing"
+        errors.append(f"{path.as_posix()}: cannot access: {exc.strerror or exc}")
+        return None
+    except OSError as exc:
+        errors.append(f"{path.as_posix()}: cannot access: {exc.strerror or exc}")
+        return None
+    if stat.S_ISLNK(mode):
+        return "symlink"
+    return "dir" if stat.S_ISDIR(mode) else "file"
+
+
 def find_symlinks(base: Path) -> list[str]:
     """Every symbolic link under datasets/, valid or broken, is rejected (spec 002 R4)."""
     errors = []
@@ -104,7 +128,7 @@ def find_symlinks(base: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=on_error):
         for name in dirnames + filenames:
             path = Path(dirpath) / name
-            if path.is_symlink():
+            if kind_of(path, errors) == "symlink":
                 errors.append(f"{path.as_posix()}: symbolic links are not allowed in datasets/ (copy the data and record its provenance)")
     return errors
 
@@ -113,9 +137,10 @@ def main(argv):
     root = Path(argv[1]) if len(argv) > 1 else Path(".")
     base = root / "datasets"
     folders, errors = [], []
-    if base.is_symlink():
+    base_kind = kind_of(base, errors, missing_ok=True)
+    if base_kind == "symlink":
         errors.append(f"{base.as_posix()}: symbolic links are not allowed in datasets/")
-    elif base.is_dir():
+    elif base_kind == "dir":
         errors += find_symlinks(base)
         try:
             entries = sorted(base.iterdir())
@@ -123,9 +148,10 @@ def main(argv):
             errors.append(f"{base.as_posix()}: cannot list directory: {exc.strerror or exc}")
             entries = []
         for entry in entries:
-            if entry.is_symlink():
-                continue  # already reported, and never followed
-            if entry.is_dir():
+            entry_kind = kind_of(entry, errors)
+            if entry_kind in (None, "symlink"):
+                continue  # access error or link: already reported, and never followed
+            if entry_kind == "dir":
                 folders.append(entry)
             elif entry.name not in ALLOWED_LOOSE:
                 # Loose files directly under datasets/ have no PROVENANCE.json and are data without provenance.

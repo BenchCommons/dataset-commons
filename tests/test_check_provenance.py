@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -226,6 +227,54 @@ class CheckProvenanceIOErrors(unittest.TestCase):
         self.assertIn("::error::", out.getvalue())
         self.assertIn("cannot access PROVENANCE.json: Permission denied", out.getvalue())
         self.assertNotIn("missing PROVENANCE.json", out.getvalue())
+
+    def run_with_lstat_denied(self, files, denied_name):
+        """Run main with os.lstat raising PermissionError for paths whose last component is denied_name."""
+        module = load_module()
+        real_lstat = os.lstat
+
+        def fake_lstat(path, *args, **kwargs):
+            if Path(path).name == denied_name:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_lstat(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, content in files.items():
+                path = Path(tmp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(module.os, "lstat", fake_lstat), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        return code, out.getvalue()
+
+    def assert_cannot_access(self, code, out, name):
+        self.assertEqual(code, 1)
+        self.assertIn(f"{name}: cannot access: Permission denied", out)
+        self.assertNotIn("loose file", out)
+        self.assertNotIn("missing PROVENANCE.json", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_entry_of_datasets_without_access_is_cannot_access_not_loose_file(self):
+        code, out = self.run_with_lstat_denied({"datasets/secret.txt": "x", "datasets/ds/PROVENANCE.json": cleared()}, "secret.txt")
+        self.assert_cannot_access(code, out, "secret.txt")
+
+    def test_dataset_folder_entry_without_access_is_cannot_access(self):
+        code, out = self.run_with_lstat_denied({"datasets/ds/PROVENANCE.json": cleared()}, "ds")
+        self.assert_cannot_access(code, out, "ds")
+
+    def test_repo_root_datasets_without_access_is_cannot_access(self):
+        code, out = self.run_with_lstat_denied({"datasets/ds/PROVENANCE.json": cleared()}, "datasets")
+        self.assert_cannot_access(code, out, "datasets")
+
+    def test_file_inside_dataset_without_access_in_symlink_scan_is_cannot_access(self):
+        code, out = self.run_with_lstat_denied({"datasets/ds/PROVENANCE.json": cleared(), "datasets/ds/data.txt": "x"}, "data.txt")
+        self.assert_cannot_access(code, out, "data.txt")
+
+    def test_missing_datasets_directory_is_still_not_an_error(self):
+        code, out = self.run_with_lstat_denied({"README.md": "x"}, "unrelated")
+        self.assertEqual(code, 0)
+        self.assertIn("0 dataset(s)", out)
 
     def test_unlistable_datasets_directory_is_a_structured_error(self):
         module = load_module()
