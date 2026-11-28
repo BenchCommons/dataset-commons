@@ -35,14 +35,14 @@ def check_dataset(folder: Path) -> list[str]:
 
     if not ID.match(name):
         err("folder name must be kebab-case")
-    try:
-        exists = path.is_file()
-    except OSError as exc:
-        # Python 3.12 raises PermissionError here for an inaccessible folder; do not report it as "missing".
-        err(f"cannot access PROVENANCE.json: {exc.strerror or exc}")
-        return errors
-    if not exists:
+    manifest_kind = kind_of(path, errors, missing_ok=True)
+    if manifest_kind == "missing":
         errors.append(f"{folder.as_posix()}: missing PROVENANCE.json")
+        return errors
+    if manifest_kind in (None, "symlink"):
+        return errors  # access error or link: already reported, and never followed
+    if manifest_kind == "dir":
+        err("PROVENANCE.json must be a regular file")
         return errors
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -117,11 +117,13 @@ def kind_of(path: Path, errors: list, missing_ok: bool = False):
     return "dir" if stat.S_ISDIR(mode) else "file"
 
 
-def find_symlinks(base: Path) -> list[str]:
+def find_symlinks(base: Path, failed=None) -> list[str]:
     """Every symbolic link under datasets/, valid or broken, is rejected (spec 002 R4)."""
     errors = []
 
     def on_error(exc):
+        if failed is not None and exc.filename:
+            failed.add(Path(exc.filename))
         # os.walk ignores unreadable directories unless told otherwise; a skipped directory could hide data.
         errors.append(f"{Path(exc.filename or base).as_posix()}: cannot scan directory: {exc.strerror or exc}")
 
@@ -135,13 +137,22 @@ def find_symlinks(base: Path) -> list[str]:
 
 def main(argv):
     root = Path(argv[1]) if len(argv) > 1 else Path(".")
+    folders, errors, failed = [], [], set()
+    try:
+        root_is_dir = stat.S_ISDIR(os.stat(root).st_mode)  # the root argument may itself be a link
+    except OSError as exc:
+        errors.append(f"{root.as_posix()}: cannot access repository root: {exc.strerror or exc}")
+    else:
+        if not root_is_dir:
+            errors.append(f"{root.as_posix()}: repository root must be a directory")
     base = root / "datasets"
-    folders, errors = [], []
-    base_kind = kind_of(base, errors, missing_ok=True)
+    base_kind = kind_of(base, errors, missing_ok=True) if not errors else "missing"
     if base_kind == "symlink":
         errors.append(f"{base.as_posix()}: symbolic links are not allowed in datasets/")
+    elif base_kind == "file":
+        errors.append(f"{base.as_posix()}: datasets must be a directory, found a file")
     elif base_kind == "dir":
-        errors += find_symlinks(base)
+        errors += find_symlinks(base, failed)
         try:
             entries = sorted(base.iterdir())
         except OSError as exc:
@@ -157,7 +168,10 @@ def main(argv):
                 # Loose files directly under datasets/ have no PROVENANCE.json and are data without provenance.
                 errors.append(f"{entry.as_posix()}: loose file in datasets/; data must live in datasets/<id>/ with a PROVENANCE.json")
     for folder in folders:
+        if folder in failed:
+            continue  # the scan error of this folder is already reported
         errors += check_dataset(folder)
+    errors = list(dict.fromkeys(errors))  # the scan and the manifest check can report the same path once each
     for e in errors:
         print(f"::error::{e}")
     print(f"{len(folders)} dataset(s), {len(errors)} problem(s)")

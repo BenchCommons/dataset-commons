@@ -140,6 +140,63 @@ class CheckProvenance(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("symbolic links are not allowed", out)
 
+    def run_on_path(self, make):
+        """make(tmp Path) builds a layout and returns the path passed as the root argument."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = make(Path(tmp))
+            proc = subprocess.run([sys.executable, str(SCRIPT), str(target)], capture_output=True, text=True)
+            return proc.returncode, proc.stdout, proc.stderr
+
+    def test_datasets_as_regular_file_fails(self):
+        def make(t):
+            (t / "datasets").write_text("x")
+            return t
+
+        code, out, err = self.run_on_path(make)
+        self.assertEqual(code, 1)
+        self.assertIn("datasets must be a directory, found a file", out)
+        self.assertNotIn("Traceback", err)
+
+    def test_missing_root_fails(self):
+        code, out, err = self.run_on_path(lambda t: t / "does-not-exist")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot access repository root", out)
+        self.assertNotIn("Traceback", err)
+
+    def test_root_that_is_a_file_fails(self):
+        def make(t):
+            (t / "f.txt").write_text("x")
+            return t / "f.txt"
+
+        code, out, err = self.run_on_path(make)
+        self.assertEqual(code, 1)
+        self.assertIn("repository root must be a directory", out)
+
+    def test_valid_root_without_datasets_passes(self):
+        code, out, _ = self.run_on_path(lambda t: t)
+        self.assertEqual(code, 0)
+        self.assertIn("0 dataset(s), 0 problem(s)", out)
+
+    def test_root_given_as_symlink_to_a_directory_is_followed(self):
+        def make(t):
+            (t / "real").mkdir()
+            (t / "link").symlink_to(t / "real")
+            return t / "link"
+
+        code, out, _ = self.run_on_path(make)
+        self.assertEqual(code, 0)
+        self.assertIn("0 dataset(s)", out)
+
+    def test_provenance_json_as_directory_fails(self):
+        def make(t):
+            (t / "datasets" / "ds" / "PROVENANCE.json").mkdir(parents=True)
+            return t
+
+        code, out, err = self.run_on_path(make)
+        self.assertEqual(code, 1)
+        self.assertIn("PROVENANCE.json must be a regular file", out)
+        self.assertNotIn("Traceback", err)
+
     def test_id_must_match_folder(self):
         code, out = self.run_check({"datasets/ds/PROVENANCE.json": cleared(id="other")})
         self.assertEqual(code, 1)
@@ -209,25 +266,6 @@ class CheckProvenanceIOErrors(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("cannot read PROVENANCE.json: Permission denied", out.getvalue())
 
-    def test_inaccessible_dataset_folder_is_not_reported_as_missing(self):
-        module = load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "datasets" / "ds").mkdir(parents=True)
-            real_is_file = Path.is_file
-
-            def fake_is_file(self, *args, **kwargs):
-                if self.name == "PROVENANCE.json":
-                    raise PermissionError(13, "Permission denied", str(self))
-                return real_is_file(self, *args, **kwargs)
-
-            out = io.StringIO()
-            with mock.patch.object(Path, "is_file", fake_is_file), contextlib.redirect_stdout(out):
-                code = module.main(["check_provenance.py", tmp])
-        self.assertEqual(code, 1)
-        self.assertIn("::error::", out.getvalue())
-        self.assertIn("cannot access PROVENANCE.json: Permission denied", out.getvalue())
-        self.assertNotIn("missing PROVENANCE.json", out.getvalue())
-
     def run_with_lstat_denied(self, files, denied_name):
         """Run main with os.lstat raising PermissionError for paths whose last component is denied_name."""
         module = load_module()
@@ -270,6 +308,29 @@ class CheckProvenanceIOErrors(unittest.TestCase):
     def test_file_inside_dataset_without_access_in_symlink_scan_is_cannot_access(self):
         code, out = self.run_with_lstat_denied({"datasets/ds/PROVENANCE.json": cleared(), "datasets/ds/data.txt": "x"}, "data.txt")
         self.assert_cannot_access(code, out, "data.txt")
+
+    def test_inaccessible_manifest_is_reported_once_and_not_as_missing(self):
+        code, out = self.run_with_lstat_denied({"datasets/ds/PROVENANCE.json": cleared()}, "PROVENANCE.json")
+        self.assert_cannot_access(code, out, "PROVENANCE.json")
+        self.assertEqual(out.count("PROVENANCE.json: cannot access"), 1)
+        self.assertIn("1 dataset(s), 1 problem(s)", out)
+
+    def test_unscannable_dataset_folder_is_reported_once(self):
+        module = load_module()
+
+        def fake_walk(top, topdown=True, onerror=None, followlinks=False):
+            onerror(PermissionError(13, "Permission denied", str(Path(top) / "ds")))
+            return iter(())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "datasets" / "ds").mkdir(parents=True)
+            out = io.StringIO()
+            with mock.patch.object(module.os, "walk", fake_walk), contextlib.redirect_stdout(out):
+                code = module.main(["check_provenance.py", tmp])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue().count("::error::"), 1)
+        self.assertIn("cannot scan directory", out.getvalue())
+        self.assertNotIn("missing PROVENANCE.json", out.getvalue())
 
     def test_missing_datasets_directory_is_still_not_an_error(self):
         code, out = self.run_with_lstat_denied({"README.md": "x"}, "unrelated")
