@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Check datasets/<id>/PROVENANCE.json against spec 002. Standard library only, no network."""
+import json
+import re
+import sys
+from pathlib import Path
+
+ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+STATUSES = {"draft", "cleared", "blocked"}
+PLACEHOLDERS = {"", "todo", "tbd", "unknown", "none", "n/a"}
+RESTRICTED = re.compile(r"-SA\b|-NC\b|-ND\b|ODbL", re.IGNORECASE)
+SOURCE_FIELDS = ("name", "url", "license", "license_url", "checked", "attribution", "redistribution_evidence")
+
+
+def blank(value, allow_none_required=False):
+    if not isinstance(value, str):
+        return True
+    text = value.strip()
+    if allow_none_required and text.lower() == "none required":
+        return False
+    return text.lower() in PLACEHOLDERS
+
+
+def check_dataset(folder: Path) -> list[str]:
+    errors = []
+    name = folder.name
+    path = folder / "PROVENANCE.json"
+
+    def err(msg):
+        errors.append(f"{path.as_posix()}: {msg}")
+
+    if not ID.match(name):
+        err("folder name must be kebab-case")
+    if not path.is_file():
+        errors.append(f"{folder.as_posix()}: missing PROVENANCE.json")
+        return errors
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        err(f"invalid JSON: {exc}")
+        return errors
+    if not isinstance(data, dict):
+        err("must be a JSON object")
+        return errors
+
+    if data.get("id") != name:
+        err("'id' must equal the folder name")
+    if blank(data.get("title")):
+        err("'title' is required")
+    status = data.get("status")
+    if status not in STATUSES:
+        err("'status' must be draft, cleared or blocked")
+        return errors
+    if status != "cleared":
+        return errors
+
+    if blank(data.get("license")):
+        err("cleared: 'license' is required")
+    elif RESTRICTED.search(data["license"]):
+        err(f"cleared: restricted license {data['license']!r} (ShareAlike, NonCommercial, NoDerivatives or ODbL)")
+    generated = data.get("generated") is True
+    if generated and blank(data.get("generator")):
+        err("cleared: generated datasets must name the 'generator'")
+    sources = data.get("sources")
+    if not isinstance(sources, list) or (not sources and not generated):
+        err("cleared: 'sources' must be a non-empty list")
+        return errors
+    for i, src in enumerate(sources):
+        if not isinstance(src, dict):
+            err(f"sources[{i}] must be an object")
+            continue
+        for field in SOURCE_FIELDS:
+            if blank(src.get(field), allow_none_required=(field == "attribution")):
+                err(f"sources[{i}]: '{field}' is required and must not be a placeholder")
+        if isinstance(src.get("checked"), str) and not DATE.match(src["checked"]):
+            err(f"sources[{i}]: 'checked' must be YYYY-MM-DD")
+        if isinstance(src.get("license"), str) and RESTRICTED.search(src["license"]):
+            err(f"sources[{i}]: restricted license {src['license']!r}")
+    return errors
+
+
+def main(argv):
+    root = Path(argv[1]) if len(argv) > 1 else Path(".")
+    base = root / "datasets"
+    folders = sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
+    errors = []
+    for folder in folders:
+        errors += check_dataset(folder)
+    for e in errors:
+        print(f"::error::{e}")
+    print(f"{len(folders)} dataset(s), {len(errors)} problem(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

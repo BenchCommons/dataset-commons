@@ -1,0 +1,29 @@
+# Plan: 002
+
+## Layout
+```
+datasets/<id>/PROVENANCE.json   one per dataset (R2)
+datasets/<id>/...               data files (a folder without PROVENANCE.json fails, R4)
+scripts/check_provenance.py     the CI check (Python 3 standard library only)
+docs/adr/0001-...md             the decision
+```
+`datasets/` does not exist yet and is not created by this change.
+
+## Check
+`python3 scripts/check_provenance.py [root]` (default `.`):
+1. If `datasets/` is missing, print `0 dataset(s)` and exit 0.
+2. For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
+3. Required fields by status (R2, R3): `draft` and `blocked` need `id`, `title`, `status`; `cleared` needs all fields.
+4. Placeholder values (`TODO`, `TBD`, `unknown`, `none`, empty) fail on `cleared`. `"none required"` is valid only for `attribution`.
+5. License filter (R3): case-insensitive match of `-SA`, `-NC`, `-ND` or `ODbL` in the data license or any source license fails on `cleared`. The filter is conservative and can miss a restriction that is not in the identifier, so review stays mandatory.
+6. Print one `::error::` line per problem, exit 1 when any.
+
+No network access, no license detection, no defaults.
+
+## CI
+A `provenance` job in `.github/workflows/ci.yml` runs the script on push to `main` and on pull requests.
+
+## Verification
+- Docs CI (structure, specs and ADRs, relative links) on the PR.
+- The script on the current tree (expects `0 dataset(s)`).
+- Throwaway fixtures in a temporary directory outside the repo: missing `PROVENANCE.json`, `cleared` with a placeholder, a `CC-BY-SA-4.0` source, a valid `cleared` dataset. Not committed.
