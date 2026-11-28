@@ -12,8 +12,8 @@ docs/adr/0001-...md             the decision
 ## Check
 `python3 scripts/check_provenance.py [root]` (default `.`):
 1. If `datasets/` is missing, print `0 dataset(s)` and exit 0.
-2. For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
-3. Required fields by status (R2, R3): `draft` and `blocked` need `id`, `title`, `status`; `cleared` needs all fields.
+2. Any file directly under `datasets/` other than `README.md` and `.gitkeep` fails (R4). For each folder: id pattern (R1), `PROVENANCE.json` present and valid JSON, `id` equals the folder name.
+3. Required fields by status (R2, R3): `draft` needs `id`, `title`, `status`; `blocked` also needs a non-placeholder `reason`; `cleared` needs all fields.
 4. Placeholder values (`TODO`, `TBD`, `unknown`, `none`, empty) fail on `cleared`. `"none required"` is valid only for `attribution`.
 5. License filter (R3): case-insensitive match of `-SA`, `-NC`, `-ND` or `ODbL` in the data license or any source license fails on `cleared`. The filter is conservative and can miss a restriction that is not in the identifier, so review stays mandatory.
 6. Print one `::error::` line per problem, exit 1 when any.
@@ -26,4 +26,4 @@ A `provenance` job in `.github/workflows/ci.yml` runs the script on push to `mai
 ## Verification
 - Docs CI (structure, specs and ADRs, relative links) on the PR.
 - The script on the current tree (expects `0 dataset(s)`).
-- Throwaway fixtures in a temporary directory outside the repo: missing `PROVENANCE.json`, `cleared` with a placeholder, a `CC-BY-SA-4.0` source, a valid `cleared` dataset. Not committed.
+- `python3 -m unittest discover tests` (stdlib, temporary directories): missing `PROVENANCE.json`, loose file under `datasets/`, `blocked` without `reason`, `cleared` with a placeholder, restricted licenses (SA, NC, ND, ODbL), id mismatch, valid `cleared`, `draft` and `blocked` with reason. The tests use synthetic values only and assign no real license.

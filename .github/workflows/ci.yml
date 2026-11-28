@@ -18,3 +18,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check_provenance.py
+      - run: python3 -m unittest discover tests

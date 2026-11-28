@@ -10,6 +10,7 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STATUSES = {"draft", "cleared", "blocked"}
 PLACEHOLDERS = {"", "todo", "tbd", "unknown", "none", "n/a"}
 RESTRICTED = re.compile(r"-SA\b|-NC\b|-ND\b|ODbL", re.IGNORECASE)
+ALLOWED_LOOSE = {"README.md", ".gitkeep"}
 SOURCE_FIELDS = ("name", "url", "license", "license_url", "checked", "attribution", "redistribution_evidence")
 
 
@@ -52,6 +53,8 @@ def check_dataset(folder: Path) -> list[str]:
     if status not in STATUSES:
         err("'status' must be draft, cleared or blocked")
         return errors
+    if status == "blocked" and blank(data.get("reason")):
+        err("blocked: 'reason' is required (what is missing or unclear, and who decides)")
     if status != "cleared":
         return errors
 
@@ -85,6 +88,10 @@ def main(argv):
     base = root / "datasets"
     folders = sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
     errors = []
+    # Loose files directly under datasets/ have no PROVENANCE.json and are data without provenance.
+    loose = sorted(p for p in base.iterdir() if p.is_file() and p.name not in ALLOWED_LOOSE) if base.is_dir() else []
+    for f in loose:
+        errors.append(f"{f.as_posix()}: loose file in datasets/; data must live in datasets/<id>/ with a PROVENANCE.json")
     for folder in folders:
         errors += check_dataset(folder)
     for e in errors:
